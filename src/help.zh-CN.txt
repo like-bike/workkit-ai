@@ -1,0 +1,21 @@
+本地文件分析与交付检查，结果为 JSON
+workkit <命令> <文件或目录> [关键词] [选项]
+  scan                     目录概况、按扩展名统计、最大文件
+  scan DIR --inventory all 全量相对路径和字节数，items 不受 --limit 限制
+  find PATH 关键词         文件名匹配，按修改时间从新到旧
+  grep PATH 关键词         文本逐行查找，字面匹配，忽略大小写
+  metrics FILE 字段        统计 key=数字 的中位数、P90 和最大值，--query 过滤行
+  trials FILE              校验成对复测 JSON，候选全过且有稳定改进时通过
+  dupes                    按大小筛选后做 SHA-256 内容查重
+  images                   统计图片尺寸，可用 --out X.jpg 生成最多 9 张的缩略图拼图
+  media                    视频/音频时长、画幅、编码、帧率、音轨
+  sheet VIDEO --out X.jpg  等间隔抽取 9 帧拼图，新建 JPEG
+  doc FILE                 PDF / DOCX / UTF-8 文本短摘，可加 --page N 或 --query 关键词
+  cad FILE                 ASCII DXF 图层、实体、线长、圆及异常，DWG 文件头
+  atlas FILE CxR           网格逐格 Alpha 边界，--tolerance 0..255 忽略不大于阈值的像素
+  diff-image A B           同尺寸 RGBA 比对，--tolerance 0..255，可用 --out 新图.png
+  verify DIR --require 文件  可重复 --require，单文件可加 --sha256 预期值，验收失败退出码 2
+  doctor                   检查本机可选组件
+目录选项 --depth 0..32 (默认 5) --ext jpg,png
+输出选项 --limit 1..100 (默认 8) --chars 80..12000 (doc 默认 1200)
+默认跳过链接、.agent、构建目录和常见依赖目录。详见 README.zh-CN.md。

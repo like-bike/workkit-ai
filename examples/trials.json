@@ -1,0 +1,10 @@
+{
+  "cases": ["valid", "missing"],
+  "trials": 2,
+  "results": [
+    ["valid", 1, true, true],
+    ["valid", 2, true, true],
+    ["missing", 1, false, true],
+    ["missing", 2, false, true]
+  ]
+}

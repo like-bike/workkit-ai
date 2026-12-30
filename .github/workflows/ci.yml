@@ -1,0 +1,43 @@
+name: CLI checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Set up stable Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: cargo +stable fetch --locked
+      - run: cargo +stable fmt --check
+      - run: cargo +stable clippy --locked --all-targets -- -D warnings
+      - run: cargo +stable test --release --locked
+      - run: cargo +stable build --release --locked
+      - name: Check demo and package
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          python scripts/demo.py "target/release/workkit${{ runner.os == 'Windows' && '.exe' || '' }}"
+          python scripts/package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workkit-ai-${{ runner.os }}-${{ runner.arch }}
+          path: dist/
+          if-no-files-found: error

@@ -1,0 +1,14 @@
+/target/
+/dist/
+/.agent/
+.env
+.env.*
+*.exe
+*.pdb
+*.zip
+*.log
+.vscode/
+.idea/
+__pycache__/
+.DS_Store
+Thumbs.db
