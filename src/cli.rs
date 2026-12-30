@@ -14,6 +14,10 @@ pub struct Args {
     pub tolerance: u8,
     pub expected_sha256: Option<String>,
     pub inventory: bool,
+    pub max_bytes: u64,
+    pub no_ignore: bool,
+    pub no_default_excludes: bool,
+    pub excludes: Vec<String>,
 }
 fn num(s: &str, min: usize, max: usize) -> Result<usize> {
     let n = s.parse::<usize>()?;
@@ -22,6 +26,47 @@ fn num(s: &str, min: usize, max: usize) -> Result<usize> {
     }
     Ok(n)
 }
+fn walks(cmd: &str) -> bool {
+    matches!(cmd, "scan" | "find" | "grep" | "dupes" | "images" | "media")
+}
+fn limited(cmd: &str) -> bool {
+    walks(cmd) || matches!(cmd, "cad" | "doc" | "metrics" | "trials")
+}
+
+pub fn help(command: Option<&str>, chinese: bool) -> Result<String> {
+    let all = if chinese {
+        include_str!("help.zh-CN.txt")
+    } else {
+        include_str!("help.txt")
+    };
+    let Some(cmd) = command else {
+        return Ok(all.into());
+    };
+    let mut lines = all
+        .lines()
+        .filter(|line| line.starts_with("  ") && line.split_whitespace().next() == Some(cmd))
+        .peekable();
+    if cmd.starts_with('-') || lines.peek().is_none() {
+        return Err(format!("Unknown command / 未知命令 {cmd}").into());
+    }
+    let mut text = String::new();
+    for line in lines {
+        text.push_str("workkit ");
+        text.push_str(line.trim_start());
+        text.push('\n');
+    }
+    if limited(cmd) {
+        text.push_str("  --limit 1..100 (8)\n");
+    }
+    if walks(cmd) {
+        text.push_str("  --depth 0..32 (5)  --ext jpg,png  --exclude GLOB ...  --no-ignore  --no-default-excludes\n");
+    }
+    if cmd == "doc" {
+        text.push_str("  --chars 80..12000 (1200)\n");
+    }
+    Ok(text)
+}
+
 impl Args {
     pub fn parse(mut a: impl Iterator<Item = String>) -> Result<Self> {
         let cmd = a.next().unwrap_or_default();
@@ -47,6 +92,10 @@ impl Args {
             tolerance: 0,
             expected_sha256: None,
             inventory: false,
+            max_bytes: 64 * 1024 * 1024,
+            no_ignore: false,
+            no_default_excludes: false,
+            excludes: Vec::new(),
         };
         if v.cmd == "atlas" {
             v.key = a.next().ok_or("Expected COLSxROWS / 缺少网格列x行")?;
@@ -71,19 +120,46 @@ impl Args {
                 return Err("Empty search term / 关键词不能为空".into());
             }
         }
+        let walk = walks(&v.cmd);
         while let Some(k) = a.next() {
+            match k.as_str() {
+                "--no-ignore" if walk => {
+                    v.no_ignore = true;
+                    continue;
+                }
+                "--no-default-excludes" if walk => {
+                    v.no_default_excludes = true;
+                    continue;
+                }
+                _ => {}
+            }
             let s = a
                 .next()
                 .ok_or_else(|| format!("Missing option value / 缺少 {k} 的值"))?;
+            if s.starts_with("--") && matches!(k.as_str(), "--ext" | "--exclude") {
+                return Err(format!("Missing option value / 缺少 {k} 的值").into());
+            }
             match k.as_str() {
-                "--limit" => v.limit = num(&s, 1, 100)?,
+                "--limit" if limited(&v.cmd) && (v.cmd != "cad" || ext(&v.path) == "dxf") => {
+                    v.limit = num(&s, 1, 100)?
+                }
                 "--inventory" if v.cmd == "scan" && s == "all" => v.inventory = true,
-                "--depth" => v.depth = num(&s, 0, 32)?,
-                "--ext" => {
+                "--depth" if walk => v.depth = num(&s, 0, 32)?,
+                "--max-bytes" if v.cmd == "cad" && ext(&v.path) == "dxf" => {
+                    v.max_bytes = s.parse()?;
+                    if v.max_bytes == 0 {
+                        return Err("--max-bytes must be positive / 文件上限必须大于零".into());
+                    }
+                }
+                "--exclude" if walk && !s.trim().is_empty() => v.excludes.push(s),
+                "--ext" if walk => {
                     v.ext = s
                         .split(',')
                         .map(|x| x.trim().trim_start_matches('.').to_lowercase())
-                        .collect()
+                        .collect();
+                    if v.ext.iter().any(String::is_empty) {
+                        return Err("Empty extension in --ext / 扩展名不能为空".into());
+                    }
                 }
                 "--chars" if v.cmd == "doc" => v.chars = num(&s, 80, 12000)?,
                 "--page" if v.cmd == "doc" => v.page = Some(num(&s, 1, 1000000)?),

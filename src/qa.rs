@@ -1,25 +1,21 @@
 use super::*;
-use image::{ImageReader, Rgba, RgbaImage};
+use image::{ImageDecoder, ImageReader, Rgba, RgbaImage};
 use sha2::{Digest, Sha256};
 
 fn decode(p: &Path) -> Result<RgbaImage> {
-    let reader = ImageReader::open(p)?;
-    let expected = reader
-        .format()
-        .ok_or("Unsupported image extension / 不支持的图片扩展名")?;
-    if image::guess_format(&{
-        let mut buf = [0; 16];
-        File::open(p)?.read_exact(&mut buf)?;
-        buf
-    })? != expected
-    {
+    let expected = image::ImageFormat::from_path(p)
+        .map_err(|_| "Unsupported image extension / 不支持的图片扩展名")?;
+    // Start without a format hint so unrecognized magic cannot fall back to the extension.
+    let reader = ImageReader::new(BufReader::new(File::open(p)?)).with_guessed_format()?;
+    if reader.format() != Some(expected) {
         return Err("Extension does not match content / 扩展名与内容不符".into());
     }
-    let (w, h) = reader.into_dimensions()?;
+    let decoder = reader.into_decoder()?;
+    let (w, h) = decoder.dimensions();
     if u64::from(w) * u64::from(h) > 32_000_000 {
         return Err("Image exceeds 32 MP / 超过 3200 万像素".into());
     }
-    Ok(image::open(p)?.into_rgba8())
+    Ok(image::DynamicImage::from_decoder(decoder)?.into_rgba8())
 }
 
 pub fn diff(a: &Args) -> Result<Value> {

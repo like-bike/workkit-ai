@@ -1,5 +1,5 @@
 本地文件分析与交付检查，结果为 JSON
-workkit <命令> <文件或目录> [关键词] [选项]
+workkit <命令> <文件或目录> [关键词] [选项]    workkit <命令> --help-zh
   scan                     目录概况、按扩展名统计、最大文件
   scan DIR --inventory all 全量相对路径和字节数，items 不受 --limit 限制
   find PATH 关键词         文件名匹配，按修改时间从新到旧
@@ -11,11 +11,12 @@ workkit <命令> <文件或目录> [关键词] [选项]
   media                    视频/音频时长、画幅、编码、帧率、音轨
   sheet VIDEO --out X.jpg  等间隔抽取 9 帧拼图，新建 JPEG
   doc FILE                 PDF / DOCX / UTF-8 文本短摘，可加 --page N 或 --query 关键词
-  cad FILE                 ASCII DXF 图层、实体、线长、圆及异常，DWG 文件头
+  cad FILE                 DXF 图层及几何统计 [--max-bytes N，默认 64 MiB]，DWG 文件头
   atlas FILE CxR           网格逐格 Alpha 边界，--tolerance 0..255 忽略不大于阈值的像素
   diff-image A B           同尺寸 RGBA 比对，--tolerance 0..255，可用 --out 新图.png
   verify DIR --require 文件  可重复 --require，单文件可加 --sha256 预期值，验收失败退出码 2
-  doctor                   检查本机可选组件
+  doctor                   检查可选组件，可用 WORKKIT_PYTHON 指定解释器绝对路径
 目录选项 --depth 0..32 (默认 5) --ext jpg,png
 输出选项 --limit 1..100 (默认 8) --chars 80..12000 (doc 默认 1200)
-默认跳过链接、.agent、构建目录和常见依赖目录。详见 README.zh-CN.md。
+默认读取 .gitignore，--no-ignore 停用，--exclude GLOB 可重复添加过滤规则。
+--no-default-excludes 允许扫描构建和依赖目录。详见 README.zh-CN.md。

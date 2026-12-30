@@ -1,13 +1,13 @@
 Inspect local files and verify deliverables. Commands print JSON.
 
-Usage: workkit COMMAND [PATH] [ARG] [OPTIONS]
+Usage: workkit COMMAND [PATH] [ARG] [OPTIONS]    workkit COMMAND --help
 
   scan DIR                  Summarize sizes and extensions (--inventory all for every file)
   find PATH TERM            Match names, newest first
   grep PATH TERM            Find literal text, ignoring case
   dupes PATH                Group equal-size files by SHA-256
   doc FILE                  Extract UTF-8, DOCX or PDF text [--query TEXT] [--page N]
-  cad FILE                  Inspect text DXF entities or a DWG header
+  cad FILE                  Inspect DXF [--max-bytes N, default 67108864] or DWG header
   images PATH               List dimensions [--out NEW.jpg]
   media PATH                Probe audio and video streams
   sheet VIDEO --out NEW.jpg Sample nine frames as a contact sheet
@@ -16,9 +16,10 @@ Usage: workkit COMMAND [PATH] [ARG] [OPTIONS]
   metrics FILE KEY          Summarize key=value logs [--query TEXT]...
   trials FILE               Evaluate paired pass/fail results
   verify DIR --require PATH Check relative files [--require PATH]... [--sha256 HEX]
-  doctor                    Check optional tools
+  doctor                    Check optional tools (WORKKIT_PYTHON selects an absolute path)
 
   --depth 0..32 (5)    --ext jpg,png    --limit 1..100 (8)    --chars 80..12000 (1200)
-  --help-zh   中文帮助      --version    Print version
+  --no-ignore skips .gitignore files    --no-default-excludes includes build/dependency dirs
+  --exclude GLOB ... adds ignore patterns    --help-zh   中文帮助      --version    Print version
 
 Check errors and skipped entries even on success. See README.md for scope and limits.

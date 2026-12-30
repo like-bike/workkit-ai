@@ -47,6 +47,9 @@ fn docx(p: &Path) -> Result<String> {
 }
 pub fn extract(a: &Args) -> Result<Value> {
     let suffix = ext(&a.path);
+    if matches!(suffix.as_str(), "pptx" | "xlsx") {
+        return Err(format!("doc cannot extract .{suffix} text. Use verify for package checks / doc 暂不支持提取 .{suffix}，可用 verify 检查文件结构").into());
+    }
     if suffix == "pdf" {
         let o = media::tool("python")?
             .args(["-I", "-c", PDF])

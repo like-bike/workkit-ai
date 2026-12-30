@@ -375,6 +375,7 @@ fn missing_helpers_leave_native_commands_usable() {
         Command::new(env!("CARGO_BIN_EXE_workkit"))
             .current_dir(&s.0)
             .env("PATH", "")
+            .env_remove("WORKKIT_PYTHON")
             .args(args)
             .output()
             .unwrap()
@@ -432,4 +433,130 @@ fn skip_symlinks_and_reject_escaping_manifest_links() {
             .code(),
         Some(2)
     );
+}
+
+#[test]
+fn incompatible_options_and_empty_extensions_are_rejected() {
+    let s = Sample::new("options");
+    s.add("a.txt", "abc");
+    s.add("a.dwg", "AC1027");
+    for args in [
+        &["doctor", "--limit", "1"][..],
+        &["doctor", "--ext", "txt"],
+        &["doctor", "--depth", "2"],
+        &["verify", ".", "--require", "a.txt", "--limit", "1"],
+        &["cad", "a.dwg", "--depth", "0"],
+        &["cad", "a.dwg", "--max-bytes", "100"],
+        &["doc", "a.txt", "--ext", "txt"],
+        &["doc", "a.txt", "--no-ignore"],
+        &["scan", ".", "--ext", ""],
+        &["scan", ".", "--ext", "--no-ignore"],
+        &["scan", ".", "--exclude", "--no-ignore"],
+        &["scan", ".", "--ext", "rs, ,txt"],
+        &["scan", ".", "--ext", "."],
+        &["scan", ".", "--ext", "rs,"],
+        &["scan", ".", "--exclude", ""],
+    ] {
+        let out = s.run(args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(serde_json::from_slice::<Value>(&out.stderr).unwrap()["error"].is_string());
+    }
+    assert_eq!(s.json(&["scan", ".", "--ext", " .TXT ,rs"])["files"], 1);
+}
+
+#[test]
+fn subcommand_help_never_opens_inputs() {
+    let s = Sample::new("subhelp");
+    for command in [
+        "scan",
+        "find",
+        "grep",
+        "dupes",
+        "doc",
+        "cad",
+        "images",
+        "media",
+        "sheet",
+        "atlas",
+        "diff-image",
+        "metrics",
+        "trials",
+        "verify",
+        "doctor",
+    ] {
+        for args in [
+            vec![command, "--help"],
+            vec![command, "--help-zh"],
+            vec!["help", command],
+        ] {
+            let out = s.run(&args);
+            let msg = String::from_utf8(out.stdout).unwrap();
+            assert!(out.status.success() && msg.contains(command), "{args:?}");
+            assert_eq!(
+                msg.contains("--depth"),
+                matches!(
+                    command,
+                    "scan" | "find" | "grep" | "dupes" | "images" | "media"
+                )
+            );
+        }
+    }
+    assert!(!s.run(&["nonesuch", "--help"]).status.success());
+    assert!(s.run(&["scan", "missing", "--help-zh"]).status.success());
+    s.add("flags.txt", "Search for --help");
+    assert_eq!(s.json(&["grep", ".", "--help"])["hits"][0]["line"], 1);
+    assert_eq!(
+        s.json(&["doc", "flags.txt", "--query", "--help"])["matches"],
+        1
+    );
+}
+
+#[test]
+fn scoped_ignore_and_overrides() {
+    let s = Sample::new("ignores");
+    s.add(".gitignore", "*.txt\n!keep.txt\n/only.rs\nblocked/\n");
+    for dir in ["build", "out", "vendor", "nested", "blocked", ".git"] {
+        fs::create_dir(s.0.join(dir)).unwrap();
+        s.add(&format!("{dir}/only.rs"), "a");
+    }
+    s.add("only.rs", "a");
+    s.add("skip.txt", "a");
+    s.add("keep.txt", "a");
+    s.add("nested/.gitignore", "!child.txt\n");
+    s.add("nested/child.txt", "a");
+    let query = ["scan", ".", "--ext", "rs,txt"];
+    assert_eq!(s.json(&query)["files"], 3);
+    assert_eq!(s.json(&[&query[..], &["--no-ignore"]].concat())["files"], 6);
+    assert_eq!(
+        s.json(&[&query[..], &["--no-default-excludes"]].concat())["files"],
+        6
+    );
+    assert_eq!(
+        s.json(&[&query[..], &["--exclude", "nested/", "--exclude", "keep*"]].concat())["files"],
+        0
+    );
+    assert_eq!(s.json(&["scan", "nested", "--ext", "txt"])["files"], 1);
+    assert_eq!(s.json(&["scan", "build"])["files"], 1);
+    assert_eq!(
+        s.json(&["grep", ".", "a", "--ext", "rs,txt"])["searched"],
+        3
+    );
+}
+
+#[test]
+fn office_diagnostics_and_image_magic() {
+    let s = Sample::new("formats");
+    for name in ["sample.PPTX", "sample.xlsx"] {
+        fs::write(s.0.join(name), [0xff, 0xee]).unwrap();
+        let out = s.run(&["doc", name]);
+        assert_eq!(out.status.code(), Some(1));
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(err.contains("verify") && !err.contains("valid UTF-8"));
+    }
+    image::RgbaImage::new(2, 2).save(s.0.join("a.png")).unwrap();
+    fs::copy(s.0.join("a.png"), s.0.join("a.jpg")).unwrap();
+    assert!(!s.run(&["atlas", "a.jpg", "1x1"]).status.success());
+    fs::write(s.0.join("b.png"), b"not an image, wrong header").unwrap();
+    assert!(!s.run(&["atlas", "b.png", "1x1"]).status.success());
+    assert_eq!(s.json(&["atlas", "a.png", "1x1"])["w"], 2);
 }

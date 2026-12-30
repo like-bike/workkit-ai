@@ -33,6 +33,10 @@ Already have a binary ZIP? Extract it and run `.\workkit.exe --help` in PowerShe
 
 Windows x64 is tested locally. CI is configured for Windows, Linux and macOS. Use `workkit --help-zh` for Chinese help.
 
+## Upgrading from 0.1.0
+
+Use `workkit scan --help` for command-specific options. Unsupported flags and empty extension filters now fail. Walks honor nested `.gitignore` files and also skip `build`, `out` and `vendor`. Use `--no-ignore` and `--no-default-excludes` to include those paths. Reading cloud files on Windows may download their contents. DXF inspection defaults to 64 MiB, adjustable with `--max-bytes N`.
+
 ## Pick a question
 
 | Question | Try this |
@@ -58,7 +62,7 @@ Run `workkit doctor` to check availability. Missing helpers appear as `null`.
 | Image contact sheets | FFmpeg |
 | Video contact sheets | FFmpeg and FFprobe |
 
-Install only what you use. For PDF support, activate a virtual environment and run `python -m pip install pymupdf`. External tools are resolved from absolute PATH entries and distributed separately. Ordinary search, DOCX extraction, image dimensions and pixel comparisons work with just the binary.
+WorkKit probes Python interpreters on PATH until PyMuPDF imports successfully in isolated mode. To select one explicitly, set `WORKKIT_PYTHON` to its absolute path. An invalid override fails without fallback. Install only what you use. For PDF support, activate a virtual environment and run `python -m pip install pymupdf`. External tools are resolved from absolute PATH entries and distributed separately. Ordinary search, DOCX extraction, image dimensions and pixel comparisons work with just the binary.
 
 ## Before automating
 

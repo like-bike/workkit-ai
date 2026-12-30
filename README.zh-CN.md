@@ -41,6 +41,10 @@ workkit --help-zh
 
 Windows x64 已在本机测试。仓库配置了 Windows、Linux、macOS 三个平台的持续集成。
 
+## 从 0.1.0 升级
+
+用 `workkit scan --help-zh` 查看子命令支持的选项。无效选项和空扩展名会报错。扫描默认读取各级 `.gitignore`，并新增跳过 `build`、`out`、`vendor`。可分别用 `--no-ignore` 和 `--no-default-excludes` 取消这两类限制。读取 Windows 云端占位文件的内容可能触发下载。DXF 默认上限为 64 MiB，可用 `--max-bytes N` 调整。
+
 ## 常用操作
 
 | 想知道什么 | 示例命令 |
@@ -66,7 +70,7 @@ Windows x64 已在本机测试。仓库配置了 Windows、Linux、macOS 三个�
 | 多图预览 | FFmpeg |
 | 视频九帧图 | FFmpeg 和 FFprobe |
 
-需要 PDF 功能时，可激活虚拟环境后运行 `python -m pip install pymupdf`，再用 `python -I -c "import pymupdf"` 检查。可选组件独立安装。搜索、DOCX 提取、图片尺寸和像素比较只需主程序。
+程序会按 PATH 顺序查找能在隔离模式下导入 PyMuPDF 的 Python。也可将 `WORKKIT_PYTHON` 设为解释器绝对路径，显式指定的路径无效时会报错。需要 PDF 功能时，可激活虚拟环境后运行 `python -m pip install pymupdf`，再用 `python -I -c "import pymupdf"` 检查。可选组件独立安装。搜索、DOCX 提取、图片尺寸和像素比较只需主程序。
 
 ## 接入自动化前
 

@@ -40,21 +40,34 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let version = env!("CARGO_PKG_VERSION");
-    match args.first().map(String::as_str) {
-        None | Some("help" | "--help" | "-h" | "--help-zh") => {
-            let help = if args.first().is_some_and(|x| x == "--help-zh") {
-                include_str!("help.zh-CN.txt")
-            } else {
-                include_str!("help.txt")
-            };
-            print!("WorkKit AI {version}\n\n{help}");
-            return ExitCode::SUCCESS;
+    let first = args.first().map(String::as_str);
+    if matches!(first, Some("--version" | "-V")) {
+        println!("workkit {version}");
+        return ExitCode::SUCCESS;
+    }
+    let is_help = |s: &str| matches!(s, "--help" | "-h" | "--help-zh");
+    // A search term or query can itself be the literal string "--help".
+    let help_flag = args.iter().enumerate().find(|(i, arg)| {
+        is_help(arg)
+            && !(*i == 2 && matches!(first, Some("grep" | "find")))
+            && !(*i >= 3 && args[*i - 1] == "--query" && matches!(first, Some("doc" | "metrics")))
+    });
+    if first.is_none() || first == Some("help") || help_flag.is_some() {
+        let command = match first {
+            Some("help") => args.get(1).map(String::as_str).filter(|s| !is_help(s)),
+            Some(s) if !is_help(s) => Some(s),
+            _ => None,
+        };
+        match cli::help(command, args.iter().any(|s| s == "--help-zh")) {
+            Ok(help) => {
+                print!("WorkKit AI {version}\n\n{help}");
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("{}", json!({"error":clip(&e.to_string(),400)}));
+                return ExitCode::FAILURE;
+            }
         }
-        Some("--version" | "-V") => {
-            println!("workkit {version}");
-            return ExitCode::SUCCESS;
-        }
-        _ => {}
     }
     match Args::parse(args.into_iter()).and_then(|a| cli::run(&a)) {
         Ok(v) => {

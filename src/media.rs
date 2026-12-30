@@ -1,40 +1,99 @@
 use super::*;
+use std::{collections::HashSet, sync::LazyLock};
+
+struct Python {
+    exe: PathBuf,
+    version: String,
+}
+
+fn probe_python(exe: PathBuf) -> Option<Python> {
+    if !exe.is_absolute() || !exe.is_file() {
+        return None;
+    }
+    // Avoid launching Microsoft Store from the Python app execution alias.
+    #[cfg(windows)]
+    if exe
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|dir| dir.eq_ignore_ascii_case("WindowsApps"))
+    {
+        return None;
+    }
+    let output = Command::new(&exe)
+        .args([
+            "-I",
+            "-c",
+            "import pymupdf; print(getattr(pymupdf, 'VersionBind', 'available'))",
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let version = clip(text.lines().last()?.trim(), 80);
+    (!version.is_empty()).then_some(Python { exe, version })
+}
+
+fn python() -> Result<Option<&'static Python>> {
+    // A verify manifest may contain many PDFs. Probe each candidate at most once per CLI run.
+    static CHOICE: LazyLock<Option<Python>> = LazyLock::new(|| {
+        if let Some(exe) = env::var_os("WORKKIT_PYTHON") {
+            return probe_python(exe.into());
+        }
+        let paths = env::var_os("PATH")?;
+        let mut seen = HashSet::new();
+        for dir in env::split_paths(&paths).filter(|p| p.is_absolute()) {
+            if !seen.insert(dir.clone()) {
+                continue;
+            }
+            for name in ["python", "python3"] {
+                let exe = dir.join(format!("{name}{}", env::consts::EXE_SUFFIX));
+                if let Some(found) = probe_python(exe) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    });
+    if CHOICE.is_none() && env::var_os("WORKKIT_PYTHON").is_some() {
+        return Err("WORKKIT_PYTHON must be an absolute Python executable path with PyMuPDF available under -I / 请指定可在 -I 模式导入 PyMuPDF 的 Python 解释器绝对路径".into());
+    }
+    Ok(CHOICE.as_ref())
+}
+
 pub fn tool(name: &str) -> Result<Command> {
+    if name == "python" {
+        let py = python()?.ok_or("No Python on PATH can load PyMuPDF under -I / 找不到可在 -I 模式导入 PyMuPDF 的 Python")?;
+        return Ok(Command::new(&py.exe));
+    }
     let paths = env::var_os("PATH").ok_or("Missing PATH / 缺少 PATH")?;
     let suffix = env::consts::EXE_SUFFIX;
     for dir in env::split_paths(&paths).filter(|p| p.is_absolute()) {
-        let mut candidates = vec![name];
-        if name == "python" && cfg!(unix) {
-            candidates.push("python3");
-        }
-        for candidate in candidates {
-            let exe = dir.join(format!("{candidate}{suffix}"));
-            if exe.is_file() {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    if exe.metadata()?.permissions().mode() & 0o111 == 0 {
-                        continue;
-                    }
+        let exe = dir.join(format!("{name}{suffix}"));
+        if exe.is_file() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if exe.metadata()?.permissions().mode() & 0o111 == 0 {
+                    continue;
                 }
-                return Ok(Command::new(exe));
             }
+            return Ok(Command::new(exe));
         }
     }
     Err(format!("Cannot find {name} on PATH").into())
 }
+
 pub fn doctor() -> Result<Value> {
-    let mut v = json!({"version":env!("CARGO_PKG_VERSION"),"native":["scan","grep","find","dupes","images","docx","text","cad","metrics","trials","atlas","diff-image","verify"]});
-    for (name, args) in [
-        ("ffmpeg", vec!["-version"]),
-        ("ffprobe", vec!["-version"]),
-        (
-            "python",
-            vec!["-I", "-c", "import pymupdf;print(pymupdf.VersionBind)"],
-        ),
-    ] {
-        let result = tool(name).and_then(|mut cmd| Ok(cmd.args(args).output()?));
-        v[if name == "python" { "pymupdf" } else { name }] = match result {
+    let mut v = json!({
+        "version":env!("CARGO_PKG_VERSION"),
+        "native":["scan","grep","find","dupes","images","docx","text","cad","metrics","trials","atlas","diff-image","verify"],
+        "pymupdf": python()?.map(|py| &py.version)
+    });
+    for name in ["ffmpeg", "ffprobe"] {
+        let result = tool(name).and_then(|mut cmd| Ok(cmd.arg("-version").output()?));
+        v[name] = match result {
             Ok(o) if o.status.success() => json!(clip(
                 String::from_utf8_lossy(&o.stdout)
                     .lines()

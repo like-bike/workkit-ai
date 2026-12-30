@@ -2,16 +2,158 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap as Map, time::SystemTime};
 
-// Directory junctions are reparse points but may not be ordinary symlinks.
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
+
 #[cfg(windows)]
-fn skip_link(m: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    m.file_attributes() & 0x400 != 0
+mod reparse {
+    use super::*;
+    use std::os::windows::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    };
+    use windows_sys::Win32::{
+        Storage::FileSystem::{
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FileAttributeTagInfo, GetFileInformationByHandleEx,
+        },
+        System::SystemServices::{
+            IO_REPARSE_TAG_CLOUD, IO_REPARSE_TAG_CLOUD_MASK, IO_REPARSE_TAG_FILE_PLACEHOLDER,
+            IO_REPARSE_TAG_ONEDRIVE,
+        },
+    };
+
+    fn cloud(tag: u32) -> bool {
+        tag & !IO_REPARSE_TAG_CLOUD_MASK == IO_REPARSE_TAG_CLOUD
+            || matches!(
+                tag,
+                IO_REPARSE_TAG_ONEDRIVE | IO_REPARSE_TAG_FILE_PLACEHOLDER
+            )
+    }
+
+    pub(super) fn skip_link(path: &Path, metadata: &fs::Metadata) -> io::Result<bool> {
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+            return Ok(false);
+        }
+        if metadata.is_symlink() {
+            return Ok(true);
+        }
+        // Inspect the tag without following junctions or reading the file contents.
+        let file = fs::OpenOptions::new()
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)?;
+        let mut info = FILE_ATTRIBUTE_TAG_INFO::default();
+        // SAFETY: the handle stays open and the writable buffer matches FileAttributeTagInfo.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FileAttributeTagInfo,
+                (&raw mut info).cast(),
+                size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(!cloud(info.ReparseTag))
+    }
+
+    #[test]
+    fn only_cloud_reparse_tags_pass() {
+        use windows_sys::Win32::System::SystemServices::{
+            IO_REPARSE_TAG_MOUNT_POINT, IO_REPARSE_TAG_SYMLINK,
+        };
+        for tag in [
+            IO_REPARSE_TAG_CLOUD,
+            IO_REPARSE_TAG_CLOUD | 0x1000,
+            IO_REPARSE_TAG_CLOUD | 0xF000,
+            IO_REPARSE_TAG_ONEDRIVE,
+            IO_REPARSE_TAG_FILE_PLACEHOLDER,
+        ] {
+            assert!(cloud(tag));
+        }
+        for tag in [
+            0,
+            IO_REPARSE_TAG_SYMLINK,
+            IO_REPARSE_TAG_MOUNT_POINT,
+            0x80000000,
+        ] {
+            assert!(!cloud(tag));
+        }
+    }
 }
+#[cfg(windows)]
+use reparse::skip_link;
 
 #[cfg(not(windows))]
-fn skip_link(m: &fs::Metadata) -> bool {
-    m.is_symlink()
+fn skip_link(_: &Path, m: &fs::Metadata) -> io::Result<bool> {
+    Ok(m.is_symlink())
+}
+
+fn skip_directory(name: &std::ffi::OsStr, a: &Args) -> bool {
+    let name = name.to_string_lossy().to_lowercase();
+    matches!(name.as_str(), ".git" | ".agent" | ".svn")
+        || (!a.no_default_excludes
+            && matches!(
+                name.as_str(),
+                "node_modules"
+                    | "target"
+                    | ".venv"
+                    | "__pycache__"
+                    | ".next"
+                    | "dist"
+                    | ".cache"
+                    | ".pytest_cache"
+                    | "build"
+                    | "out"
+                    | "vendor"
+            ))
+}
+
+fn local_rules(dir: &Path) -> Result<Option<Gitignore>> {
+    let path = dir.join(".gitignore");
+    let meta = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    if !meta.is_file() || skip_link(&path, &meta)? {
+        return Ok(None);
+    }
+    let mut builder = GitignoreBuilder::new(dir);
+    if let Some(err) = builder.add(path) {
+        return Err(err.into());
+    }
+    Ok(Some(builder.build()?))
+}
+
+struct Rules {
+    excludes: Gitignore,
+    nested: Vec<Gitignore>,
+}
+impl Rules {
+    fn new(a: &Args) -> Result<Self> {
+        let mut builder = GitignoreBuilder::new(&a.path);
+        for pattern in &a.excludes {
+            builder.add_line(None, pattern)?;
+        }
+        Ok(Self {
+            excludes: builder.build()?,
+            nested: vec![],
+        })
+    }
+
+    fn ignored(&self, path: &Path, is_dir: bool) -> bool {
+        // A nearer .gitignore takes precedence. Explicit exclusions always apply.
+        self.excludes.matched(path, is_dir).is_ignore()
+            || self
+                .nested
+                .iter()
+                .rev()
+                .map(|r| r.matched(path, is_dir))
+                .find(|m| !m.is_none())
+                .is_some_and(|m| m.is_ignore())
+    }
 }
 
 struct Item {
@@ -35,14 +177,21 @@ impl Index {
             self.examples.push(clip(&e, 200))
         }
     }
-    fn visit(&mut self, p: &Path, depth: usize, a: &Args) -> Result<()> {
+    fn visit(&mut self, p: &Path, depth: usize, a: &Args, rules: &mut Rules) -> Result<()> {
         let m = p.symlink_metadata()?;
-        if skip_link(&m) {
+        if skip_link(p, &m)? {
             self.skipped += 1;
             return Ok(());
         }
         if m.is_dir() {
-            for entry in fs::read_dir(p)? {
+            let entries = fs::read_dir(p)?;
+            let saved = rules.nested.len();
+            if !a.no_ignore
+                && let Some(local) = local_rules(p)?
+            {
+                rules.nested.push(local);
+            }
+            for entry in entries {
                 let entry = match entry {
                     Ok(e) => e,
                     Err(e) => {
@@ -51,31 +200,24 @@ impl Index {
                     }
                 };
                 let sub = entry.path();
-                if let Ok(ft) = entry.file_type()
-                    && ft.is_dir()
-                    && (depth >= a.depth
-                        || matches!(
-                            entry.file_name().to_string_lossy().to_lowercase().as_str(),
-                            ".git"
-                                | ".agent"
-                                | ".svn"
-                                | "node_modules"
-                                | "target"
-                                | ".venv"
-                                | "__pycache__"
-                                | ".next"
-                                | "dist"
-                                | ".cache"
-                                | ".pytest_cache"
-                        ))
+                let is_dir = match entry.file_type() {
+                    Ok(ft) => ft.is_dir(),
+                    Err(e) => {
+                        self.error(format!("{}: {e}", sub.display()));
+                        continue;
+                    }
+                };
+                if (is_dir && (depth >= a.depth || skip_directory(&entry.file_name(), a)))
+                    || rules.ignored(&sub, is_dir)
                 {
                     self.skipped += 1;
                     continue;
                 }
-                if let Err(e) = self.visit(&sub, depth + 1, a) {
+                if let Err(e) = self.visit(&sub, depth + 1, a, rules) {
                     self.error(format!("{}: {e}", sub.display()))
                 }
             }
+            rules.nested.truncate(saved);
         } else if m.is_file() {
             let suffix = ext(p);
             if !a.ext.is_empty() && !a.ext.contains(&suffix) {
@@ -162,7 +304,7 @@ fn summary(f: &Item) -> Value {
 }
 pub fn run(a: &Args) -> Result<Value> {
     let mut idx = Index::default();
-    idx.visit(&a.path, 0, a)?;
+    idx.visit(&a.path, 0, a, &mut Rules::new(a)?)?;
     let mut files = std::mem::take(&mut idx.items);
     files.sort_by(|x, y| x.name.cmp(&y.name));
     let n = a.limit;
